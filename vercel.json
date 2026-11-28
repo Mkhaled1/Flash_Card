@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "index.py": {
-      "includeFiles": "Flash_card_app/web_app/backend/**"
+      "includeFiles": "Flash_card_app/web_app/backend/{run.py,app/*.py}"
     }
   }
 }

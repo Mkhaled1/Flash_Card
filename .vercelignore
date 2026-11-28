@@ -1,0 +1,6 @@
+.venv/
+**/.venv/
+**/venv/
+**/__pycache__/
+**/*.db
+Flash_card_app/build/
