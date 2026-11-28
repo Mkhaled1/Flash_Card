@@ -37,9 +37,18 @@ class APIClient {
     }
 
     // Decks
+    getFolders() { return this.request('/folders'); }
+    createFolder(name) { return this.request('/folders', { method: 'POST', body: JSON.stringify({ name }) }); }
+    updateFolder(id, name) { return this.request(`/folders/${id}`, { method: 'PUT', body: JSON.stringify({ name }) }); }
+    deleteFolder(id) { return this.request(`/folders/${id}`, { method: 'DELETE' }); }
     getDecks() { return this.request('/decks'); }
     getArchivedDecks() { return this.request('/decks/archived'); }
-    createDeck(name, description) { return this.request('/decks', { method: 'POST', body: JSON.stringify({ name, description }) }); }
+    createDeck(name, description, folderId) {
+        return this.request('/decks', {
+            method: 'POST',
+            body: JSON.stringify({ name, description, folder_id: folderId }),
+        });
+    }
     getDeck(id) { return this.request(`/decks/${id}`); }
     updateDeck(id, data) { return this.request(`/decks/${id}`, { method: 'PUT', body: JSON.stringify(data) }); }
     archiveDeck(id) { return this.request(`/decks/${id}`, { method: 'DELETE' }); }
@@ -61,10 +70,10 @@ class APIClient {
         return this.request(`/decks/${deckId}/random-card${query}`);
     }
     bulkReset(deckId) { return this.request(`/decks/${deckId}/bulk-reset`, { method: 'POST' }); }
-    mergeDecks(name, deckIds) {
+    mergeDecks(name, deckIds, folderId) {
         return this.request('/decks/merge', {
             method: 'POST',
-            body: JSON.stringify({ name, deck_ids: deckIds }),
+            body: JSON.stringify({ name, deck_ids: deckIds, folder_id: folderId }),
         });
     }
     getDeckExportUrl(deckId) { return `${this.baseURL}/decks/${deckId}/export.csv`; }
@@ -72,6 +81,7 @@ class APIClient {
 
 const api = new APIClient();
 
+const UNFILED_FOLDER_ID = 'unfiled';
 const CSV_HANDLE_DATABASE = 'flashcard-csv-handles';
 const CSV_HANDLE_STORE = 'deck-files';
 
@@ -158,6 +168,8 @@ async function writeDeckProgressToCSV(deckId) {
 function App() {
     const [currentPage, setCurrentPage] = useState('menu');
     const [decks, setDecks] = useState([]);
+    const [folders, setFolders] = useState([]);
+    const [currentFolderId, setCurrentFolderId] = useState(null);
     const [currentDeck, setCurrentDeck] = useState(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
@@ -175,11 +187,22 @@ function App() {
     async function loadDecks() {
         try {
             setLoading(true);
-            const data = await api.getDecks();
-            setDecks(data);
+            const [loadedDecks, loadedFolders] = await Promise.all([
+                api.getDecks(),
+                api.getFolders(),
+            ]);
+            setDecks(loadedDecks);
+            setFolders(loadedFolders);
+            setCurrentFolderId(current =>
+                current !== null &&
+                current !== UNFILED_FOLDER_ID &&
+                !loadedFolders.some(folder => folder.id === current)
+                    ? null
+                    : current
+            );
             setError(null);
         } catch (err) {
-            setError('Failed to load decks: ' + err.message);
+            setError('Failed to load decks and folders: ' + err.message);
         } finally {
             setLoading(false);
         }
@@ -208,9 +231,13 @@ function App() {
             {currentPage === 'menu' && (
                 <MainMenu 
                     decks={decks} 
+                    folders={folders}
+                    currentFolderId={currentFolderId}
                     loading={loading}
                     onSelectDeck={handleSelectDeck}
                     onRefresh={loadDecks}
+                    onOpenFolder={setCurrentFolderId}
+                    onBackToFolders={() => setCurrentFolderId(null)}
                     setCurrentPage={setCurrentPage}
                 />
             )}
@@ -248,6 +275,7 @@ function App() {
             {currentPage === 'deck-manager' && (
                 <DeckManagerPage 
                     decks={decks}
+                    folders={folders}
                     onRefresh={loadDecks}
                     onBack={handleBackToMenu}
                 />
@@ -258,10 +286,56 @@ function App() {
 
 // ==================== MAIN MENU ====================
 // Displays deck selection, creation, and import options.
-function MainMenu({ decks, loading, onSelectDeck, onRefresh, setCurrentPage }) {
+function MainMenu({
+    decks,
+    folders,
+    currentFolderId,
+    loading,
+    onSelectDeck,
+    onRefresh,
+    onOpenFolder,
+    onBackToFolders,
+    setCurrentPage,
+}) {
     const [showNewDeck, setShowNewDeck] = useState(false);
     const [showImportCSV, setShowImportCSV] = useState(false);
+    const [showNewFolder, setShowNewFolder] = useState(false);
+    const [folderToRename, setFolderToRename] = useState(null);
     const [importNotice, setImportNotice] = useState(null);
+    const [folderError, setFolderError] = useState(null);
+
+    const atHome = currentFolderId === null;
+    const isUnfiled = currentFolderId === UNFILED_FOLDER_ID;
+    const currentFolder = folders.find(folder => folder.id === currentFolderId);
+    const currentFolderName = isUnfiled
+        ? 'Unfiled'
+        : currentFolder ? currentFolder.name : 'Folder';
+    const unfiledDeckCount = decks.filter(deck => deck.folder_id == null).length;
+    const visibleFolders = [
+        ...folders,
+        ...(unfiledDeckCount > 0
+            ? [{
+                id: UNFILED_FOLDER_ID,
+                name: 'Unfiled',
+                deck_count: unfiledDeckCount,
+            }]
+            : []),
+    ];
+    const folderDecks = isUnfiled
+        ? decks.filter(deck => deck.folder_id == null)
+        : decks.filter(deck => deck.folder_id === currentFolderId);
+
+    async function handleDeleteFolder(folder) {
+        if (!confirm(`Delete "${folder.name}"? Its decks will be kept in Unfiled.`)) {
+            return;
+        }
+        try {
+            await api.deleteFolder(folder.id);
+            await onRefresh();
+        } catch (err) {
+            setFolderError(err.message);
+        }
+    }
 
     return (
         <div className="page">
@@ -271,9 +345,26 @@ function MainMenu({ decks, loading, onSelectDeck, onRefresh, setCurrentPage }) {
             </div>
 
             {importNotice && <div className="alert alert-warning">{importNotice}</div>}
+            {folderError && <div className="alert alert-danger">{folderError}</div>}
+
+            {(showNewFolder || folderToRename) && (
+                <FolderModal
+                    folder={folderToRename}
+                    onClose={() => {
+                        setShowNewFolder(false);
+                        setFolderToRename(null);
+                    }}
+                    onSuccess={async () => {
+                        setShowNewFolder(false);
+                        setFolderToRename(null);
+                        await onRefresh();
+                    }}
+                />
+            )}
 
             {showNewDeck && (
                 <NewDeckModal 
+                    folderId={currentFolderId}
                     onClose={() => setShowNewDeck(false)}
                     onSuccess={() => {
                         setShowNewDeck(false);
@@ -284,6 +375,7 @@ function MainMenu({ decks, loading, onSelectDeck, onRefresh, setCurrentPage }) {
 
             {showImportCSV && (
                 <ImportCSVModal 
+                    folderId={currentFolderId}
                     onClose={() => setShowImportCSV(false)}
                     onSuccess={notice => {
                         setShowImportCSV(false);
@@ -293,45 +385,178 @@ function MainMenu({ decks, loading, onSelectDeck, onRefresh, setCurrentPage }) {
                 />
             )}
 
-            <div className="main-grid">
-                <button className="btn btn-primary btn-lg" onClick={() => setShowNewDeck(true)}>
-                    ➕ New Deck
-                </button>
-                <button className="btn btn-primary btn-lg" onClick={() => setShowImportCSV(true)}>
-                    📥 Import CSV
-                </button>
-                <button className="btn btn-primary btn-lg" onClick={() => setCurrentPage('deck-manager')}>
-                    📚 Deck Manager
-                </button>
-            </div>
-
-            <h2 style={{marginTop: '30px', marginBottom: '15px'}}>Your Decks</h2>
-            
-            {loading ? (
-                <div className="spinner"></div>
-            ) : decks.length === 0 ? (
-                <div className="card">
-                    <p style={{textAlign: 'center', color: '#9CA3AF'}}>No decks yet. Create one to get started!</p>
-                </div>
-            ) : (
-                <div className="main-grid">
-                    {decks.map(deck => (
-                        <div key={deck.id} className="card" style={{cursor: 'pointer'}} onClick={() => onSelectDeck(deck)}>
-                            <div className="card-title">{deck.name}</div>
-                            <div className="card-subtitle">{deck.description}</div>
-                            <div className="stat-value">{deck.card_count}</div>
-                            <div className="stat-label">Cards</div>
+            {atHome ? (
+                <>
+                    <div className="main-grid">
+                        <button className="btn btn-primary btn-lg" onClick={() => setShowNewFolder(true)}>
+                            📁 Add Folder
+                        </button>
+                        <button className="btn btn-primary btn-lg" onClick={() => setCurrentPage('deck-manager')}>
+                            📚 Deck Manager
+                        </button>
+                    </div>
+                    <h2 style={{marginTop: '30px', marginBottom: '15px'}}>Your Folders</h2>
+                    {loading ? (
+                        <div className="spinner"></div>
+                    ) : visibleFolders.length === 0 ? (
+                        <div className="card">
+                            <p style={{textAlign: 'center', color: '#9CA3AF'}}>
+                                No folders yet. Create a folder to add decks.
+                            </p>
                         </div>
-                    ))}
-                </div>
+                    ) : (
+                        <div className="main-grid">
+                            {visibleFolders.map(folder => (
+                                <div className="card folder-card" key={folder.id}>
+                                    <button
+                                        className="folder-open"
+                                        type="button"
+                                        onClick={() => onOpenFolder(folder.id)}
+                                    >
+                                        <span className="folder-icon">📁</span>
+                                        <span className="card-title">{folder.name}</span>
+                                        <span className="folder-count">
+                                            {folder.deck_count} {folder.deck_count === 1 ? 'deck' : 'decks'}
+                                        </span>
+                                    </button>
+                                    {folder.id !== UNFILED_FOLDER_ID && (
+                                        <div className="btn-group folder-actions">
+                                            <button
+                                                className="btn btn-secondary"
+                                                onClick={() => setFolderToRename(folder)}
+                                            >
+                                                Rename
+                                            </button>
+                                            <button
+                                                className="btn btn-danger"
+                                                onClick={() => handleDeleteFolder(folder)}
+                                            >
+                                                Delete
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </>
+            ) : (
+                <>
+                    <div className="page-heading folder-heading">
+                        <button className="btn btn-secondary" onClick={onBackToFolders}>
+                            ← Folders
+                        </button>
+                        <h2>{currentFolderName}</h2>
+                    </div>
+                    <div className="main-grid">
+                        <button
+                            className="btn btn-primary btn-lg"
+                            onClick={() => setShowNewDeck(true)}
+                            disabled={isUnfiled}
+                        >
+                            ➕ New Deck
+                        </button>
+                        <button
+                            className="btn btn-primary btn-lg"
+                            onClick={() => setShowImportCSV(true)}
+                            disabled={isUnfiled}
+                        >
+                            📥 Import CSV
+                        </button>
+                        <button className="btn btn-primary btn-lg" onClick={() => setCurrentPage('deck-manager')}>
+                            📚 Deck Manager
+                        </button>
+                    </div>
+                    {isUnfiled && (
+                        <div className="alert alert-warning">
+                            Choose a folder in Deck Manager to organize these decks. New decks and imports must be created inside a folder.
+                        </div>
+                    )}
+                    {loading ? (
+                        <div className="spinner"></div>
+                    ) : folderDecks.length === 0 ? (
+                        <div className="card">
+                            <p style={{textAlign: 'center', color: '#9CA3AF'}}>
+                                This folder is empty. Create or import a deck here.
+                            </p>
+                        </div>
+                    ) : (
+                        <div className="main-grid">
+                            {folderDecks.map(deck => (
+                                <div key={deck.id} className="card" style={{cursor: 'pointer'}} onClick={() => onSelectDeck(deck)}>
+                                    <div className="card-title">{deck.name}</div>
+                                    <div className="card-subtitle">{deck.description}</div>
+                                    <div className="stat-value">{deck.card_count}</div>
+                                    <div className="stat-label">Cards</div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </>
             )}
+        </div>
+    );
+}
+
+function FolderModal({ folder, onClose, onSuccess }) {
+    const [name, setName] = useState(folder ? folder.name : '');
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState(null);
+
+    async function handleSubmit(event) {
+        event.preventDefault();
+        if (!name.trim()) {
+            setError('Folder name is required');
+            return;
+        }
+
+        try {
+            setLoading(true);
+            if (folder) {
+                await api.updateFolder(folder.id, name.trim());
+            } else {
+                await api.createFolder(name.trim());
+            }
+            await onSuccess();
+        } catch (err) {
+            setError(err.message);
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    return (
+        <div className="modal open">
+            <div className="modal-content">
+                <h2>{folder ? 'Rename Folder' : 'Create Folder'}</h2>
+                {error && <div className="alert alert-danger">{error}</div>}
+                <form onSubmit={handleSubmit}>
+                    <div className="form-group">
+                        <label htmlFor="folder-name">Folder Name *</label>
+                        <input
+                            id="folder-name"
+                            value={name}
+                            onChange={event => setName(event.target.value)}
+                            autoFocus
+                        />
+                    </div>
+                    <div className="btn-group">
+                        <button className="btn btn-success btn-block" type="submit" disabled={loading}>
+                            {loading ? 'Saving...' : folder ? 'Save Folder' : 'Create Folder'}
+                        </button>
+                        <button className="btn btn-secondary btn-block" type="button" onClick={onClose}>
+                            Cancel
+                        </button>
+                    </div>
+                </form>
+            </div>
         </div>
     );
 }
 
 // ==================== NEW DECK MODAL ====================
 // Modal dialog for creating a new deck with a name and optional description.
-function NewDeckModal({ onClose, onSuccess }) {
+function NewDeckModal({ folderId, onClose, onSuccess }) {
     const [name, setName] = useState('');
     const [description, setDescription] = useState('');
     const [loading, setLoading] = useState(false);
@@ -346,7 +571,7 @@ function NewDeckModal({ onClose, onSuccess }) {
         
         try {
             setLoading(true);
-            await api.createDeck(name, description);
+            await api.createDeck(name, description, folderId);
             onSuccess();
         } catch (err) {
             setError(err.message);
@@ -398,7 +623,7 @@ function NewDeckModal({ onClose, onSuccess }) {
 
 // ==================== IMPORT CSV MODAL ====================
 // Modal dialog for uploading a CSV file and creating a deck from its contents.
-function ImportCSVModal({ onClose, onSuccess }) {
+function ImportCSVModal({ folderId, onClose, onSuccess }) {
     const [deckName, setDeckName] = useState('');
     const [file, setFile] = useState(null);
     const [fileHandle, setFileHandle] = useState(null);
@@ -496,6 +721,11 @@ function ImportCSVModal({ onClose, onSuccess }) {
     async function handleSubmit(e) {
         e.preventDefault();
 
+        if (!folderId) {
+            setError('Choose a folder before importing decks');
+            return;
+        }
+
         if (folderFiles.length === 0 && !deckName.trim()) {
             setError('Deck name is required');
             return;
@@ -524,7 +754,8 @@ function ImportCSVModal({ onClose, onSuccess }) {
                             method: 'POST',
                             body: JSON.stringify({
                                 deck_name: fileDeckName,
-                                file_content: fileContent
+                                file_content: fileContent,
+                                folder_id: folderId,
                             })
                         });
                         imported.push(importedDeck);
@@ -554,7 +785,8 @@ function ImportCSVModal({ onClose, onSuccess }) {
                 method: 'POST',
                 body: JSON.stringify({
                     deck_name: deckName,
-                    file_content: fileContent
+                    file_content: fileContent,
+                    folder_id: folderId,
                 })
             });
             let notice = null;
@@ -1448,7 +1680,7 @@ function StatsPage({ deck, darkMode, onBack }) {
 
 // ==================== DECK MANAGER ====================
 // Deck management view for resetting, archiving, and restoring decks.
-function DeckManagerPage({ decks, onRefresh, onBack }) {
+function DeckManagerPage({ decks, folders, onRefresh, onBack }) {
     const [loading, setLoading] = useState(false);
     const [archivedLoading, setArchivedLoading] = useState(false);
     const [archivedDecks, setArchivedDecks] = useState([]);
@@ -1516,11 +1748,26 @@ function DeckManagerPage({ decks, onRefresh, onBack }) {
         }
     }
 
+    async function handleMoveDeck(deckId, folderId) {
+        if (!folderId) return;
+        try {
+            setLoading(true);
+            await api.updateDeck(deckId, { folder_id: Number(folderId) });
+            await onRefresh();
+            setError(null);
+        } catch (err) {
+            setError(err.message);
+        } finally {
+            setLoading(false);
+        }
+    }
+
     return (
         <div className="page">
             {showMerge && (
                 <MergeDecksModal
                     decks={decks}
+                    folders={folders}
                     onClose={() => setShowMerge(false)}
                     onSuccess={async () => {
                         setShowMerge(false);
@@ -1532,7 +1779,11 @@ function DeckManagerPage({ decks, onRefresh, onBack }) {
             <div className="page-heading">
                 <h1>Deck Manager</h1>
                 <div className="btn-group">
-                    <button className="btn btn-primary" disabled={decks.length < 2} onClick={() => setShowMerge(true)}>
+                    <button
+                        className="btn btn-primary"
+                        disabled={decks.length < 2 || folders.length === 0}
+                        onClick={() => setShowMerge(true)}
+                    >
                         Merge Decks
                     </button>
                     <button className="btn btn-secondary" onClick={onBack}>← Back to Menu</button>
@@ -1556,6 +1807,7 @@ function DeckManagerPage({ decks, onRefresh, onBack }) {
                                         <th>Deck Name</th>
                                         <th>Description</th>
                                         <th>Cards</th>
+                                        <th>Folder</th>
                                         <th>Actions</th>
                                     </tr>
                                 </thead>
@@ -1565,6 +1817,19 @@ function DeckManagerPage({ decks, onRefresh, onBack }) {
                                             <td><strong>{deck.name}</strong></td>
                                             <td>{deck.description || '—'}</td>
                                             <td>{deck.card_count}</td>
+                                            <td>
+                                                <select
+                                                    aria-label={`Folder for ${deck.name}`}
+                                                    value={deck.folder_id || ''}
+                                                    disabled={loading || folders.length === 0}
+                                                    onChange={event => handleMoveDeck(deck.id, event.target.value)}
+                                                >
+                                                    <option value="" disabled>Unfiled</option>
+                                                    {folders.map(folder => (
+                                                        <option key={folder.id} value={folder.id}>{folder.name}</option>
+                                                    ))}
+                                                </select>
+                                            </td>
                                             <td>
                                                 <div className="btn-group deck-actions" style={{gap: '5px'}}>
                                                     <button
@@ -1650,8 +1915,9 @@ function DeckManagerPage({ decks, onRefresh, onBack }) {
     );
 }
 
-function MergeDecksModal({ decks, onClose, onSuccess }) {
+function MergeDecksModal({ decks, folders, onClose, onSuccess }) {
     const [name, setName] = useState('');
+    const [folderId, setFolderId] = useState('');
     const [selectedDeckIds, setSelectedDeckIds] = useState([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
@@ -1672,10 +1938,14 @@ function MergeDecksModal({ decks, onClose, onSuccess }) {
             setError('Choose at least two decks to merge.');
             return;
         }
+        if (!folderId) {
+            setError('Choose a destination folder.');
+            return;
+        }
 
         try {
             setLoading(true);
-            await api.mergeDecks(name.trim(), selectedDeckIds);
+            await api.mergeDecks(name.trim(), selectedDeckIds, Number(folderId));
             await onSuccess();
         } catch (err) {
             setError(err.message);
@@ -1698,6 +1968,20 @@ function MergeDecksModal({ decks, onClose, onSuccess }) {
                             onChange={event => setName(event.target.value)}
                             autoFocus
                         />
+                    </div>
+                    <div className="form-group">
+                        <label htmlFor="merged-deck-folder">Destination folder</label>
+                        <select
+                            id="merged-deck-folder"
+                            value={folderId}
+                            onChange={event => setFolderId(event.target.value)}
+                            required
+                        >
+                            <option value="">Choose a folder</option>
+                            {folders.map(folder => (
+                                <option key={folder.id} value={folder.id}>{folder.name}</option>
+                            ))}
+                        </select>
                     </div>
                     <fieldset className="merge-deck-list">
                         <legend>Select at least two source decks</legend>

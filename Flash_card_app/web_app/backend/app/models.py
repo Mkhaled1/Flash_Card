@@ -5,11 +5,31 @@ from typing import Literal
 db = SQLAlchemy()
 
 
+class Folder(db.Model):
+    """Represents a group of flashcard decks"""
+    __tablename__ = 'folders'
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(255), nullable=False, unique=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    decks = db.relationship('Deck', back_populates='folder', lazy=True)
+
+    def to_dict(self, deck_count=0):
+        return {
+            'id': self.id,
+            'name': self.name,
+            'deck_count': deck_count,
+            'created_at': self.created_at.isoformat(),
+        }
+
+
 class Deck(db.Model):
     """Represents a collection of flashcards"""
     __tablename__ = 'decks'
     
     id = db.Column(db.Integer, primary_key=True)
+    folder_id = db.Column(db.Integer, db.ForeignKey('folders.id'), nullable=True)
     name = db.Column(db.String(255), nullable=False, unique=True)
     description = db.Column(db.String(500))
     is_archived = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
@@ -17,12 +37,14 @@ class Deck(db.Model):
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     
     # Relationships
+    folder = db.relationship('Folder', back_populates='decks')
     cards = db.relationship('FlashCard', backref='deck', lazy=True, cascade='all, delete-orphan')
     
     def to_dict(self):
         """Convert deck to dictionary"""
         return {
             'id': self.id,
+            'folder_id': self.folder_id,
             'name': self.name,
             'description': self.description,
             'is_archived': self.is_archived,

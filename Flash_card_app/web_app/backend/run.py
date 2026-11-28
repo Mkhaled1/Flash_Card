@@ -44,6 +44,11 @@ def create_app():
                 'ALTER TABLE decks ADD COLUMN is_archived BOOLEAN NOT NULL DEFAULT FALSE'
             ))
             db.session.commit()
+        if 'folder_id' not in deck_columns:
+            db.session.execute(text(
+                'ALTER TABLE decks ADD COLUMN folder_id INTEGER REFERENCES folders(id)'
+            ))
+            db.session.commit()
     
     return app
 

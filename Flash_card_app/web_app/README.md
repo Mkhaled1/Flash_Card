@@ -9,6 +9,7 @@ A modern web-based flashcard application for learning German using spaced repeti
 - ✅ **Interactive Card Flipping** - Smooth 3D flip animations
 - ✅ **Real-time Progress** - Track mastery percentage and learning progress
 - ✅ **Deck Management** - Create, merge, reset, archive, restore, import, and export decks
+- ✅ **Deck Folders** - Group decks into folders; folders are shown on the home page
 - ✅ **Card Editor** - Add, edit, and delete flashcards
 - ✅ **Card Status** - Review ratings and reset selected or all cards
 - ✅ **Dark Mode** - Switch themes with the setting remembered on your device
@@ -47,7 +48,7 @@ Vercel's old Postgres product is no longer available for new projects. Use the
 4. Redeploy the project after connecting the database.
 
 The app connects to PostgreSQL through `DATABASE_URL` and automatically creates
-the `decks` and `flashcards` tables on startup. Vercel's filesystem is ephemeral,
+the `folders`, `decks`, and `flashcards` tables on startup. Vercel's filesystem is ephemeral,
 so SQLite is only for local development. If the app reports that `DATABASE_URL`
 is missing, verify that Neon is connected to the correct Vercel project and
 deployment environment.
@@ -96,13 +97,19 @@ frontend server or build step is needed.
 ### Decks
 - `GET /api/decks` - Get active decks
 - `GET /api/decks/archived` - Get archived decks
-- `POST /api/decks` - Create new deck
-- `POST /api/decks/merge` - Merge selected decks into a new deck
+- `POST /api/decks` - Create a new deck in a folder (`folder_id` required)
+- `POST /api/decks/merge` - Merge selected decks into a new deck (`folder_id` required)
 - `GET /api/decks/<id>` - Get deck details
 - `PUT /api/decks/<id>` - Update deck
 - `DELETE /api/decks/<id>` - Archive deck, keeping its cards and progress
 - `POST /api/decks/<id>/restore` - Restore an archived deck
 - `GET /api/decks/<id>/stats` - Get deck statistics
+
+### Folders
+- `GET /api/folders` - Get folders and their active deck counts
+- `POST /api/folders` - Create a folder (`name`)
+- `PUT /api/folders/<id>` - Rename a folder (`name`)
+- `DELETE /api/folders/<id>` - Delete a folder and move its decks to Unfiled
 
 ### Flashcards
 - `GET /api/decks/<id>/cards` - Get all cards in deck
@@ -124,9 +131,12 @@ frontend server or build step is needed.
 ```json
 {
     "deck_name": "My Deck",
+    "folder_id": 1,
     "file_content": "base64_encoded_csv_content"
 }
 ```
+
+CSV imports require the destination folder's `folder_id`.
 
 **CSV Format Expected:**
 - Column 1: German word
@@ -161,11 +171,17 @@ The SQLite database file is automatically created in the backend instance direct
 
 **Deck**
 - id (Integer, PK)
+- folder_id (Integer, FK, nullable for legacy/unfiled decks)
 - name (String, unique)
 - description (String)
 - is_archived (Boolean) - Whether the deck is hidden from normal study
 - created_at (DateTime)
 - updated_at (DateTime)
+
+**Folder**
+- id (Integer, PK)
+- name (String, unique)
+- created_at (DateTime)
 
 **FlashCard**
 - id (Integer, PK)
@@ -197,15 +213,19 @@ The SM-2 algorithm updates cards based on quality ratings:
 
 ## Usage Guide
 
-### Creating a Deck
-1. Click **"New Deck"** on the main menu
-2. Enter a name and optional description
-3. Click **"Create Deck"**
+### Creating Folders and Decks
+1. Click **"Add Folder"** on the home page and name the folder
+2. Open the folder
+3. Click **"New Deck"**, enter a name and optional description
+4. Click **"Create Deck"**
+
+The home page shows folders rather than individual decks. Existing decks without a
+folder appear in **Unfiled**. Use Deck Manager to move those decks into a folder.
 
 ### Importing from CSV File
-1. Click **"📥 Import CSV"** on the main menu
-2. Enter a deck name
-3. Click on the file input to select your CSV file
+1. Open a folder from the home page
+2. Click **"📥 Import CSV"**
+3. Enter a deck name and select your CSV file
 4. Your CSV should have:
    - **Column 1:** German words
    - **Column 2:** English definitions
@@ -248,8 +268,8 @@ Sprechen,To speak
 3. Mastery percentage reflects overall learning progress
 
 ### Managing Decks
-1. Click **"📚 Deck Manager"** from the main menu
-2. Reset cards or archive decks you no longer want to study
+1. Click **"📚 Deck Manager"** from a folder or the home page
+2. Move active decks between folders, reset cards, or archive decks
 3. Archived decks and their progress remain in Deck Manager; use **Restore** to return one to study
 
 ## Color Scheme

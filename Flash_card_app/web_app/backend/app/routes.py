@@ -7,11 +7,76 @@ from datetime import date
 
 from flask import Blueprint, request, jsonify, send_file
 from werkzeug.utils import secure_filename
-from .models import db, Deck, FlashCard
+from .models import db, Deck, FlashCard, Folder
 
 # Create a Flask Blueprint for the REST API
 # All endpoints are mounted under /api
 api = Blueprint('api', __name__, url_prefix='/api')
+
+
+@api.route('/folders', methods=['GET'])
+def get_folders():
+    """Get folders with their active deck counts."""
+    folders = Folder.query.order_by(Folder.name).all()
+    return jsonify([
+        folder.to_dict(
+            Deck.query.filter_by(folder_id=folder.id, is_archived=False).count()
+        )
+        for folder in folders
+    ])
+
+
+@api.route('/folders', methods=['POST'])
+def create_folder():
+    """Create a folder for grouping decks."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required'}), 400
+    name = data.get('name', '').strip() if isinstance(data.get('name'), str) else ''
+    if not name:
+        return jsonify({'error': 'Folder name is required'}), 400
+    if name.casefold() == 'unfiled':
+        return jsonify({'error': '"Unfiled" is reserved for decks without a folder'}), 400
+    if Folder.query.filter_by(name=name).first():
+        return jsonify({'error': 'Folder name already exists'}), 400
+
+    folder = Folder(name=name)
+    db.session.add(folder)
+    db.session.commit()
+    return jsonify(folder.to_dict()), 201
+
+
+@api.route('/folders/<int:folder_id>', methods=['PUT'])
+def update_folder(folder_id):
+    """Rename a folder."""
+    folder = Folder.query.get_or_404(folder_id)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required'}), 400
+    name = data.get('name', '').strip() if isinstance(data.get('name'), str) else ''
+    if not name:
+        return jsonify({'error': 'Folder name is required'}), 400
+    if name.casefold() == 'unfiled':
+        return jsonify({'error': '"Unfiled" is reserved for decks without a folder'}), 400
+    if Folder.query.filter(Folder.name == name, Folder.id != folder_id).first():
+        return jsonify({'error': 'Folder name already exists'}), 400
+
+    folder.name = name
+    db.session.commit()
+    return jsonify(folder.to_dict())
+
+
+@api.route('/folders/<int:folder_id>', methods=['DELETE'])
+def delete_folder(folder_id):
+    """Delete a folder while keeping its decks unfiled."""
+    folder = Folder.query.get_or_404(folder_id)
+    Deck.query.filter_by(folder_id=folder_id).update(
+        {Deck.folder_id: None},
+        synchronize_session=False,
+    )
+    db.session.delete(folder)
+    db.session.commit()
+    return '', 204
 
 
 # ==================== DECK ROUTES ====================
@@ -34,17 +99,28 @@ def get_archived_decks():
 @api.route('/decks', methods=['POST'])
 def create_deck():
     """Create a new deck"""
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required'}), 400
+    name = data.get('name', '').strip() if isinstance(data.get('name'), str) else ''
     
-    if not data or not data.get('name'):
+    if not name:
         return jsonify({'error': 'Deck name is required'}), 400
+
+    folder_id = data.get('folder_id')
+    if isinstance(folder_id, bool) or not isinstance(folder_id, int) or folder_id <= 0:
+        return jsonify({'error': 'A folder is required for each deck'}), 400
+    folder = db.session.get(Folder, folder_id)
+    if folder is None:
+        return jsonify({'error': 'Folder not found'}), 404
     
-    if Deck.query.filter_by(name=data['name']).first():
+    if Deck.query.filter_by(name=name).first():
         return jsonify({'error': 'Deck name already exists'}), 400
     
     deck = Deck(
-        name=data['name'],
-        description=data.get('description', '')
+        name=name,
+        description=data.get('description', ''),
+        folder=folder,
     )
     db.session.add(deck)
     db.session.commit()
@@ -55,12 +131,20 @@ def create_deck():
 @api.route('/decks/merge', methods=['POST'])
 def merge_decks():
     """Create a new deck containing copies of cards from selected decks."""
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required'}), 400
     name = data.get('name', '').strip() if isinstance(data.get('name'), str) else ''
     raw_deck_ids = data.get('deck_ids')
 
     if not name:
         return jsonify({'error': 'A name for the merged deck is required'}), 400
+    folder_id = data.get('folder_id')
+    if isinstance(folder_id, bool) or not isinstance(folder_id, int) or folder_id <= 0:
+        return jsonify({'error': 'A folder is required for the merged deck'}), 400
+    folder = db.session.get(Folder, folder_id)
+    if folder is None:
+        return jsonify({'error': 'Folder not found'}), 404
     if not isinstance(raw_deck_ids, list) or any(
         isinstance(deck_id, bool) or not isinstance(deck_id, int) or deck_id <= 0
         for deck_id in raw_deck_ids
@@ -88,6 +172,7 @@ def merge_decks():
 
     merged_deck = Deck(
         name=name,
+        folder=folder,
         description=data.get(
             'description',
             'Merged from: ' + ', '.join(deck.name for deck in ordered_sources),
@@ -133,6 +218,15 @@ def update_deck(deck_id):
     
     if 'description' in data:
         deck.description = data['description']
+
+    if 'folder_id' in data:
+        folder_id = data['folder_id']
+        if isinstance(folder_id, bool) or not isinstance(folder_id, int) or folder_id <= 0:
+            return jsonify({'error': 'A valid folder is required'}), 400
+        folder = db.session.get(Folder, folder_id)
+        if folder is None:
+            return jsonify({'error': 'Folder not found'}), 404
+        deck.folder = folder
     
     db.session.commit()
     return jsonify(deck.to_dict())
@@ -394,6 +488,12 @@ def import_csv_file():
         return jsonify({'error': 'Deck name cannot be empty'}), 400
     if not isinstance(data['file_content'], str):
         return jsonify({'error': 'CSV file content must be text'}), 400
+    folder_id = data.get('folder_id')
+    if isinstance(folder_id, bool) or not isinstance(folder_id, int) or folder_id <= 0:
+        return jsonify({'error': 'A folder is required for each imported deck'}), 400
+    folder = db.session.get(Folder, folder_id)
+    if folder is None:
+        return jsonify({'error': 'Folder not found'}), 404
     
     # Check if deck already exists
     existing_deck = Deck.query.filter_by(name=deck_name).first()
@@ -495,7 +595,11 @@ def import_csv_file():
     if not cards:
         return jsonify({'error': 'The CSV contains no valid flashcards'}), 400
 
-    deck = Deck(name=deck_name, description='Imported from CSV file')
+    deck = Deck(
+        name=deck_name,
+        description='Imported from CSV file',
+        folder=folder,
+    )
     db.session.add(deck)
     db.session.flush()
     for card in cards:
