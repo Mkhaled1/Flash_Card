@@ -8,19 +8,20 @@ from app.models import db
 from app.routes import api
 
 
-FRONTEND_DIR = Path(__file__).resolve().parents[1] / "frontend"
+PUBLIC_DIR = Path(__file__).resolve().parents[3] / "public"
 
 
 def create_app():
     """Application factory"""
     app = Flask(
         __name__,
-        static_folder=str(FRONTEND_DIR),
+        static_folder=str(PUBLIC_DIR),
         static_url_path="",
     )
     app.config.from_object(Config)
     
-    Path(app.instance_path).mkdir(parents=True, exist_ok=True)
+    if app.config["SQLALCHEMY_DATABASE_URI"].startswith("sqlite:"):
+        Path(app.instance_path).mkdir(parents=True, exist_ok=True)
 
     @app.route("/")
     def index():

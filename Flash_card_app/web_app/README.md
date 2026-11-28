@@ -28,6 +28,18 @@ and set the web service's `DATABASE_URL` environment variable to its **internal*
 connection URL. Without that setting, the app uses SQLite, which is not persistent
 on Render's free web-service filesystem.
 
+## Deploying to Vercel
+
+Import this repository into Vercel and keep the project root set to the repository
+root. Vercel detects the Flask entrypoint in `index.py`, installs the root
+`requirements.txt`, serves files from `public/`, and routes application requests
+to Flask. No frontend build command is needed.
+
+Before deploying, add `DATABASE_URL` to the Vercel project's environment variables
+for every environment you use. Point it at a persistent PostgreSQL database; the
+SQLite fallback is for local development only because Vercel's function filesystem
+is ephemeral. Redeploy after setting the variable.
+
 The app currently has no login or access control. Anyone who can reach the deployed
 URL can view, change, archive, and reset its decks, so don't store private data or share the
 URL until authentication is added.
@@ -38,14 +50,13 @@ URL until authentication is added.
 repository-root/
 ├── requirements.txt
 ├── render.yaml
+├── index.py
+├── vercel.json
+├── public/                 # Static frontend served by Vercel
 └── Flash_card_app/web_app/
-    ├── backend/             # Flask REST API
-    │   ├── app/
-    │   └── run.py
-    └── frontend/            # React web application
-        ├── index.html
-        ├── app.js
-        └── styles.css
+    └── backend/             # Flask REST API (also serves the frontend locally)
+        ├── app/
+        └── run.py
 ```
 
 ## Installation & Setup
@@ -128,6 +139,7 @@ CSV exports include all six columns so importing an exported deck preserves stud
 ## Database
 
 The application uses SQLite locally and supports PostgreSQL through `DATABASE_URL` in production.
+Vercel requires `DATABASE_URL` because its function filesystem is ephemeral.
 The SQLite database file is automatically created in the backend instance directory.
 
 ### Models

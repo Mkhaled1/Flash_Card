@@ -4,7 +4,7 @@
 const { useState, useEffect, useRef } = React;
 
 // ==================== API SERVICE ====================
-// Simple API client wrapper around fetch() to communicate with the backend.
+// Simple API client wrapper around fetch() to communicate with the Flask API.
 // All REST calls are centralized here to keep the UI components clean.
 class APIClient {
     constructor(baseURL = window.location.port === '8000'

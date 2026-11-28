@@ -123,7 +123,7 @@ A: Yes! It's responsive. On the same Wi-Fi, open `http://<computer-ip>:5000`; a 
 A: Use `import_csv.py` to import your existing decks.
 
 **Q: Can I deploy this online?**  
-A: Yes. Use the included Render Blueprint; configure PostgreSQL for persistent online data. See [README.md](README.md).
+A: Yes. Use the included Render Blueprint or deploy the repository root to Vercel; both need PostgreSQL via `DATABASE_URL` for persistent data. See [README.md](README.md).
 
 ---
 

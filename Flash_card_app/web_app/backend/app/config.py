@@ -1,7 +1,13 @@
 import os
 
 
-database_url = os.environ.get("DATABASE_URL", "sqlite:///flashcards.db")
+database_url = os.environ.get("DATABASE_URL")
+if not database_url:
+    if os.environ.get("VERCEL"):
+        raise RuntimeError(
+            "Set DATABASE_URL to a persistent PostgreSQL connection string in Vercel."
+        )
+    database_url = "sqlite:///flashcards.db"
 if database_url.startswith("postgres://"):
     database_url = database_url.replace("postgres://", "postgresql+psycopg://", 1)
 elif database_url.startswith("postgresql://"):
