@@ -114,7 +114,7 @@ repository-root/
 A: Just Python 3.9+ and a web browser. That's it!
 
 **Q: Where does my data go?**  
-A: Stored in `flashcards.db` in the backend folder.
+A: Local runs use SQLite in the backend instance folder. A Vercel deployment uses the connected Neon PostgreSQL database. Local SQLite data is not copied automatically; export and import decks as CSV to move them online.
 
 **Q: Can I use it on my phone?**  
 A: Yes! It's responsive. On the same Wi-Fi, open `http://<computer-ip>:5000`; a Render deployment can be opened from anywhere.
@@ -123,7 +123,7 @@ A: Yes! It's responsive. On the same Wi-Fi, open `http://<computer-ip>:5000`; a 
 A: Use `import_csv.py` to import your existing decks.
 
 **Q: Can I deploy this online?**  
-A: Yes. Use the included Render Blueprint or deploy the repository root to Vercel; both need PostgreSQL via `DATABASE_URL` for persistent data. See [README.md](README.md).
+A: Yes. Use the included Render Blueprint or connect Neon PostgreSQL through the Vercel Marketplace. See [README.md](README.md) for setup steps.
 
 ---
 

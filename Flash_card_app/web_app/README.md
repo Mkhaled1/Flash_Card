@@ -35,10 +35,25 @@ root. Vercel detects the Flask entrypoint in `index.py`, installs the root
 `requirements.txt`, serves files from `public/`, and routes application requests
 to Flask. No frontend build command is needed.
 
-Before deploying, add `DATABASE_URL` to the Vercel project's environment variables
-for every environment you use. Point it at a persistent PostgreSQL database; the
-SQLite fallback is for local development only because Vercel's function filesystem
-is ephemeral. Redeploy after setting the variable.
+### Create and connect the database
+
+Vercel's old Postgres product is no longer available for new projects. Use the
+[Neon Postgres Marketplace integration](https://vercel.com/marketplace/neon):
+
+1. Install Neon from the Vercel Marketplace and choose **Create New Neon Account**.
+2. Create the database, then connect it to this Vercel project.
+3. Select the Production and Preview environments (and Development if needed).
+   Keep the default environment-variable names so Neon supplies `DATABASE_URL`.
+4. Redeploy the project after connecting the database.
+
+The app connects to PostgreSQL through `DATABASE_URL` and automatically creates
+the `decks` and `flashcards` tables on startup. Vercel's filesystem is ephemeral,
+so SQLite is only for local development. If the app reports that `DATABASE_URL`
+is missing, verify that Neon is connected to the correct Vercel project and
+deployment environment.
+
+Existing data in a local SQLite database is not copied automatically. Export
+decks to CSV from the local app, then import those CSV files in the deployed app.
 
 The app currently has no login or access control. Anyone who can reach the deployed
 URL can view, change, archive, and reset its decks, so don't store private data or share the
